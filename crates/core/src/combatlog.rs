@@ -420,8 +420,19 @@ impl Parser {
 }
 
 /// Stream every event in a reader into `sink`. Invalid UTF-8 is replaced.
-pub fn stream<R: BufRead>(mut r: R, mut sink: impl FnMut(Event)) -> std::io::Result<Parser> {
+pub fn stream<R: BufRead>(r: R, sink: impl FnMut(Event)) -> std::io::Result<Parser> {
     let mut p = Parser::default();
+    stream_with(&mut p, r, sink)?;
+    Ok(p)
+}
+
+/// [`stream`] with a parser that keeps its state (advanced logging, field
+/// count) between calls, for analysing several ranges of one log.
+pub fn stream_with<R: BufRead>(
+    p: &mut Parser,
+    mut r: R,
+    mut sink: impl FnMut(Event),
+) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(1024);
     loop {
         buf.clear();
@@ -434,7 +445,7 @@ pub fn stream<R: BufRead>(mut r: R, mut sink: impl FnMut(Event)) -> std::io::Res
             sink(e);
         }
     }
-    Ok(p)
+    Ok(())
 }
 
 #[cfg(test)]

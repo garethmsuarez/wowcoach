@@ -29,6 +29,10 @@ cargo build --release            # add --no-default-features for an offline-only
 # Several logs make one report (e.g. a week of keys: the kick plan uses all of them)
 ./target/release/wowcoach analyze ~/WoW/_retail_/Logs/WoWCombatLog-*.txt -o week.html
 
+# List the keys and boss pulls in logs (numbered), then analyze only some of them
+./target/release/wowcoach list ~/WoW/_retail_/Logs/WoWCombatLog-*.txt
+./target/release/wowcoach analyze ~/WoW/_retail_/Logs/WoWCombatLog-*.txt --pick 3,7
+
 # Warcraft Logs (client from https://www.warcraftlogs.com/api/clients/)
 export WCL_CLIENT_ID=... WCL_CLIENT_SECRET=...
 ./target/release/wowcoach wcl aBcD1234 -o report.html            # all boss/key fights

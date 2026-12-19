@@ -1750,7 +1750,8 @@ impl FightBuilder {
 
 /// Upgrade levels for a completed key: how many of the timers (+1, +2, +3)
 /// its time beat.
-fn upgrades(time_s: f64, timers: &[u32]) -> u8 {
+/// How many of a dungeon's timers (+1, +2, +3) a completed key beat; 0 is depleted.
+pub fn upgrades(time_s: f64, timers: &[u32]) -> u8 {
     timers
         .iter()
         .take(3)
@@ -1857,16 +1858,6 @@ impl Analyzer {
         self.last_ts = e.ts;
         let ts = e.ts;
         match &e.kind {
-            Kind::Combatant { guid, spec_id } => {
-                self.specs.insert(guid.clone(), *spec_id);
-            }
-            Kind::Summon { .. } => {
-                if let (Some(s), Some(d)) = (&e.src, &e.dst)
-                    && !s.is_hostile()
-                {
-                    self.owners.insert(d.guid.clone(), s.guid.clone());
-                }
-            }
             Kind::ChallengeStart {
                 zone,
                 map_id,
@@ -1987,7 +1978,32 @@ impl Analyzer {
             }
             _ => {}
         }
-        // learn pet ownership from advanced info
+        self.learn(&e);
+        if let Some(c) = &mut self.cur {
+            c.ingest(&e, &self.owners, &self.specs, &self.cfg);
+        }
+    }
+
+    /// Learn what outlives a fight from one event, without touching fights:
+    /// specs (`COMBATANT_INFO`), and pet and guardian owners (friendly
+    /// `SPELL_SUMMON`, advanced info). `analyze_entries` feeds the lines before
+    /// each range through this, so a pet summoned before the pull still counts
+    /// for its owner.
+    pub fn learn(&mut self, e: &Event) {
+        match &e.kind {
+            Kind::Combatant { guid, spec_id } => {
+                self.specs.insert(guid.clone(), *spec_id);
+            }
+            Kind::Summon { .. } => {
+                if let (Some(s), Some(d)) = (&e.src, &e.dst)
+                    && !s.is_hostile()
+                {
+                    self.owners.insert(d.guid.clone(), s.guid.clone());
+                }
+            }
+            _ => {}
+        }
+        // pet ownership from advanced info
         let info = match &e.kind {
             Kind::Damage { info, .. }
             | Kind::Heal { info, .. }
@@ -2003,9 +2019,21 @@ impl Analyzer {
                 .entry(i.guid.clone())
                 .or_insert_with(|| i.owner_guid.clone());
         }
-        if let Some(c) = &mut self.cur {
-            c.ingest(&e, &self.owners, &self.specs, &self.cfg);
-        }
+    }
+
+    /// Close the open fight, if any, as the log moving on would: at `ts` (when
+    /// the next fight's start closed it) or at the last event. Used between the
+    /// ranges of `analyze_entries`.
+    pub fn cut(&mut self, ts: Option<i64>) {
+        let ts = ts.unwrap_or(self.last_ts);
+        self.close(
+            ts,
+            EndInfo {
+                success: None,
+                time_ms: None,
+                complete: false,
+            },
+        );
     }
 
     /// Close any open fight (log ended mid-pull) and return all fights.
