@@ -23,6 +23,10 @@ WCL API ──► wcl.rs ───────┘     (segments,      (suggestio
 ```bash
 cargo build --release            # add --no-default-features for an offline-only build
 
+# The easy way: a local page to choose your WoW Logs folder (saved), tick keys and
+# boss pulls across logs, and read the report in the browser (127.0.0.1 only)
+./target/release/wowcoach ui
+
 # Raw log (enable Advanced Combat Logging in System > Network, then /combatlog)
 ./target/release/wowcoach analyze ~/WoW/_retail_/Logs/WoWCombatLog-112326_201500.txt \
     -o report.html --json report.json -c wowcoach.toml
