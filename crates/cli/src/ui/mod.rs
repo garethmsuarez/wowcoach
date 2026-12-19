@@ -26,12 +26,19 @@ enum Job {
     Failed(String),
 }
 
+/// A finished report: its HTML and notes for the bar above it (e.g. a
+/// Warcraft Logs lookup that failed).
+struct Done {
+    html: String,
+    notes: Vec<String>,
+}
+
 #[derive(Default)]
 struct Jobs {
     next: u64,
     jobs: HashMap<u64, Job>,
-    /// Report HTML by ID, for this session.
-    reports: HashMap<u64, Arc<String>>,
+    /// Reports by ID, for this session.
+    reports: HashMap<u64, Arc<Done>>,
 }
 
 impl Jobs {
@@ -69,9 +76,12 @@ impl App {
             ("POST", "/api/analyze") => self.analyze(req),
             ("GET", p) if p.starts_with("/api/jobs/") => Ok(self.job(&p[10..])),
             ("GET", p) if p.starts_with("/report/") => Ok(self.report(&p[8..])),
-            (_, "/" | "/api/settings" | "/api/dirs" | "/api/logs" | "/api/analyze") => {
-                Err((405, "method not allowed".to_string()))
-            }
+            ("GET", "/api/reports") => Ok(self.saved_list()),
+            ("GET", p) if p.starts_with("/saved/") => self.saved(&p[7..]),
+            (
+                _,
+                "/" | "/api/settings" | "/api/dirs" | "/api/logs" | "/api/analyze" | "/api/reports",
+            ) => Err((405, "method not allowed".to_string())),
             _ => Err((404, "not found".to_string())),
         };
         r.unwrap_or_else(|(status, msg)| Response::error(status, msg))
@@ -85,6 +95,7 @@ impl App {
             .collect();
         Response::json(&json!({
             "settings": s,
+            "wcl": wcl_available(),
             "file": self.paths.settings,
             "reports": self.paths.reports,
             "candidates": candidates,
@@ -273,9 +284,9 @@ impl App {
             let res = app.run_job(id, &settings, &picks);
             let mut j = app.jobs.lock().unwrap();
             let job = match res {
-                Ok(html) => {
+                Ok(done) => {
                     let rid = j.id();
-                    j.reports.insert(rid, Arc::new(html));
+                    j.reports.insert(rid, Arc::new(done));
                     Job::Done(rid)
                 }
                 Err(e) => Job::Failed(format!("{e:#}")),
@@ -294,7 +305,7 @@ impl App {
         id: u64,
         settings: &Settings,
         picks: &[(PathBuf, Vec<u64>)],
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Done> {
         let mut cfg = Config::load_with(settings.config.as_deref(), settings.pack_choice())?;
         let mut fights = vec![];
         for (i, (path, starts)) in picks.iter().enumerate() {
@@ -327,6 +338,30 @@ impl App {
                 .into_owned(),
             many => format!("{} logs", many.len()),
         };
+        #[cfg_attr(not(feature = "wcl"), allow(unused_mut))]
+        let mut notes = vec![];
+        #[cfg(feature = "wcl")]
+        if wcl_available() && (settings.compare_top > 0 || settings.rankings) {
+            let o = crate::WclOpts {
+                compare_top: settings.compare_top,
+                compare_max_points: WCL_MAX_POINTS,
+                rankings: settings.rankings,
+            };
+            // A Warcraft Logs failure leaves the report without the extras.
+            if o.compare_top > 0 {
+                self.progress(id, "Comparing with top runs on Warcraft Logs".into());
+                if let Err(e) = crate::attach_top_runs(&mut fights, &cfg, &o) {
+                    notes.push(format!("Top runs from Warcraft Logs: {e:#}"));
+                }
+            }
+            if o.rankings {
+                self.progress(id, "Looking up Warcraft Logs percentiles".into());
+                if let Err(e) = crate::attach_rankings(&mut fights, &o) {
+                    notes.push(format!("Warcraft Logs percentiles: {e:#}"));
+                }
+            }
+        }
+        self.progress(id, "Writing the report".into());
         let rep = wowcoach_core::build_report(source, fights, &cfg);
         let html = wowcoach_core::report::html(&rep);
         // Keep a copy, so the report can be opened again without the UI.
@@ -353,12 +388,17 @@ impl App {
             .collect::<Vec<_>>()
             .join("-");
         let saved = self.paths.reports.join(format!("{stamp}-{slug}.html"));
-        if let Err(e) =
-            std::fs::create_dir_all(&self.paths.reports).and_then(|_| std::fs::write(&saved, &html))
+        let meta = json!({
+            "source": rep.source,
+            "fights": rep.fights.iter().map(|f| &f.title).collect::<Vec<_>>(),
+        });
+        if let Err(e) = std::fs::create_dir_all(&self.paths.reports)
+            .and_then(|_| std::fs::write(&saved, &html))
+            .and_then(|_| std::fs::write(saved.with_extension("json"), meta.to_string()))
         {
             eprintln!("warning: could not save {}: {e}", saved.display());
         }
-        Ok(html)
+        Ok(Done { html, notes })
     }
 
     fn job(&self, id: &str) -> Response {
@@ -377,17 +417,97 @@ impl App {
     fn report(&self, id: &str) -> Response {
         let j = self.jobs.lock().unwrap();
         match id.parse().ok().and_then(|id: u64| j.reports.get(&id)) {
-            Some(html) => Response::html(html.replacen(
-                "<body>",
-                "<body><nav style='position:sticky;top:0;z-index:9;background:#0b0d11;border-bottom:1px solid #262b36;padding:8px 24px;font:14px system-ui,sans-serif'><a href='/' style='color:#5fb3f9;text-decoration:none'>&larr; Back to logs</a></nav>",
-                1,
-            )),
+            Some(d) => Response::html(with_bar(&d.html, &d.notes)),
             None => Response {
                 status: 404,
-                ..Response::html("<p>This report is gone (the UI was restarted). <a href='/'>Back to logs</a></p>")
+                ..Response::html(
+                    "<p>This report is gone (the UI was restarted): find it under Reports. <a href='/'>Back to logs</a></p>",
+                )
             },
         }
     }
+
+    /// Saved reports, newest first, with the fight titles written next to them.
+    fn saved_list(&self) -> Response {
+        let mut list: Vec<(u64, String, Value)> = std::fs::read_dir(&self.paths.reports)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let name = path.file_name()?.to_str()?.to_string();
+                if !name.ends_with(".html") {
+                    return None;
+                }
+                let saved = e
+                    .metadata()
+                    .ok()?
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs();
+                let meta: Value = std::fs::read(path.with_extension("json"))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or(Value::Null);
+                let v = json!({ "name": name, "saved": saved,
+                    "fights": meta["fights"], "source": meta["source"] });
+                Some((saved, name, v))
+            })
+            .collect();
+        list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        Response::json(&json!({
+            "dir": self.paths.reports,
+            "reports": list.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// A saved report, by its plain file name in the reports folder.
+    fn saved(&self, name: &str) -> Result<Response, (u16, String)> {
+        let plain =
+            name.ends_with(".html") && !name.contains(['/', '\\']) && !name.starts_with('.');
+        let html = plain
+            .then(|| std::fs::read_to_string(self.paths.reports.join(name)).ok())
+            .flatten()
+            .ok_or((404, format!("no saved report {name}")))?;
+        Ok(Response::html(with_bar(&html, &[])))
+    }
+}
+
+/// Most Warcraft Logs points one UI analysis may spend on top runs (the
+/// CLI's `--compare-max-points` default).
+#[cfg(feature = "wcl")]
+const WCL_MAX_POINTS: f64 = 1000.0;
+
+/// Whether Warcraft Logs lookups can run: built with `wcl` and the client
+/// credentials set (env or `./.env` where the UI was started).
+fn wcl_available() -> bool {
+    cfg!(feature = "wcl")
+        && ["WCL_CLIENT_ID", "WCL_CLIENT_SECRET"]
+            .iter()
+            .all(|v| std::env::var(v).is_ok_and(|s| !s.is_empty()))
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// A report page with a bar back to the log list, and notes in it.
+fn with_bar(html: &str, notes: &[String]) -> String {
+    let mut bar = String::from(
+        "<body><nav style='position:sticky;top:0;z-index:9;background:#0b0d11;border-bottom:1px solid #262b36;padding:8px 24px;font:14px system-ui,sans-serif'><a href='/' style='color:#5fb3f9;text-decoration:none'>&larr; Back to logs</a>",
+    );
+    for n in notes {
+        bar.push_str(&format!(
+            "<div style='color:#f6b73c;margin-top:4px'>{}</div>",
+            escape(n)
+        ));
+    }
+    bar.push_str("</nav>");
+    html.replacen("<body>", &bar, 1)
 }
 
 /// Open `url` in the default browser; failures are only reported.

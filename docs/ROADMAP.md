@@ -89,7 +89,7 @@ Detailed plan: [`docs/milestones/season-cleanup.md`](milestones/season-cleanup.m
 - With `--compare-top`: enemy spells your non-tanks take far more of than the top runs, with no tags needed.
 
 ## Local UI (before M6)
-**Status: in progress** (PR 1: log index and `--pick`; PR 2: `wowcoach ui`).
+**Status: done** (PR 1: log index and `--pick`; PR 2: `wowcoach ui`; PR 3: Warcraft Logs options, saved reports, live list). Fixes from use go in follow-up PRs.
 Detailed plan: [`docs/milestones/ui.md`](milestones/ui.md). In short:
 - An index of each raw log's keys and boss pulls (byte ranges), and `analyze` on just the ones picked.
 - `wowcoach ui`: a page on 127.0.0.1 to choose the WoW Logs folder once (saved), tick keys and boss pulls across logs, and open the report.

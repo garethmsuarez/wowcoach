@@ -13,6 +13,10 @@ pub struct Settings {
     pub config: Option<PathBuf>,
     /// "built-in" (or unset), "none", or a path to a season pack TOML.
     pub season_pack: Option<String>,
+    /// Compare each key with the top N public runs on Warcraft Logs (0 = off).
+    pub compare_top: usize,
+    /// Look up each player's Warcraft Logs percentile.
+    pub rankings: bool,
 }
 
 impl Settings {
@@ -187,11 +191,20 @@ mod tests {
             logs_dir: Some("/games/World of Warcraft/_retail_/Logs".into()),
             config: None,
             season_pack: Some("none".into()),
+            compare_top: 5,
+            rankings: true,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);
         assert!(matches!(s.pack_choice(), PackChoice::None));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn older_files_load() {
+        // written before the Warcraft Logs options existed
+        let s: Settings = toml::from_str("logs_dir = \"/x\"\n").unwrap();
+        assert_eq!((s.compare_top, s.rankings), (0, false));
     }
 
     #[test]

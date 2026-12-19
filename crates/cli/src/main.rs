@@ -70,7 +70,27 @@ struct OutOpts {
     rankings: bool,
 }
 
+/// The Warcraft Logs extras of an analysis, from flags or the UI's settings.
+#[cfg(feature = "wcl")]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct WclOpts {
+    /// `--compare-top N` (0 = off)
+    pub compare_top: usize,
+    pub compare_max_points: f64,
+    /// `--rankings`
+    pub rankings: bool,
+}
+
 impl OutOpts {
+    #[cfg(feature = "wcl")]
+    fn wcl(&self) -> WclOpts {
+        WclOpts {
+            compare_top: self.compare_top,
+            compare_max_points: self.compare_max_points,
+            rankings: self.rankings,
+        }
+    }
+
     fn load_config(&self) -> anyhow::Result<Config> {
         let pack = match (&self.season_pack, self.no_season_pack) {
             (Some(p), _) => PackChoice::File(p.clone()),
@@ -499,7 +519,10 @@ fn cache_root() -> PathBuf {
 /// on Warcraft Logs through the players' dungeon rankings and copy each
 /// player's percentile from its report. Raw-log times are UTC, as WCL's.
 #[cfg(feature = "wcl")]
-fn attach_rankings(fights: &mut [analysis::FightReport], o: &OutOpts) -> anyhow::Result<()> {
+pub(crate) fn attach_rankings(
+    fights: &mut [analysis::FightReport],
+    o: &WclOpts,
+) -> anyhow::Result<()> {
     if !o.rankings {
         return Ok(());
     }
@@ -560,10 +583,10 @@ fn attach_rankings(fights: &mut [analysis::FightReport], o: &OutOpts) -> anyhow:
 /// runs of its dungeon and level. Runs are cached as game data only
 /// (`compare/v2-{code}-{fight}.json`), so a re-run costs a couple of points.
 #[cfg(feature = "wcl")]
-fn attach_top_runs(
+pub(crate) fn attach_top_runs(
     fights: &mut [analysis::FightReport],
     cfg: &Config,
-    o: &OutOpts,
+    o: &WclOpts,
 ) -> anyhow::Result<()> {
     use wowcoach_core::reference::{self, RefRun};
     if o.compare_top == 0 {
@@ -994,9 +1017,9 @@ fn finish(
     o: &OutOpts,
 ) -> anyhow::Result<()> {
     #[cfg(feature = "wcl")]
-    attach_top_runs(&mut fights, cfg, o)?;
+    attach_top_runs(&mut fights, cfg, &o.wcl())?;
     #[cfg(feature = "wcl")]
-    attach_rankings(&mut fights, o)?;
+    attach_rankings(&mut fights, &o.wcl())?;
     let rep = wowcoach_core::build_report(source, fights, cfg);
     if let Some(p) = &o.dump_casts {
         let all: Vec<_> = rep
