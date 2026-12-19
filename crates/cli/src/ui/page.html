@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wowcoach</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--fg:#e6e8ee;--mut:#8b93a7;--hi:#ff6b6b;--md:#f6b73c;--lo:#5fb3f9;--ok:#4cd18a}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}
+header{position:sticky;top:0;z-index:5;background:#0b0d11;border-bottom:1px solid var(--line)}
+.bar{max-width:1200px;margin:0 auto;padding:10px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700;font-size:16px}
+nav a{color:var(--mut);text-decoration:none;margin-right:14px;cursor:pointer}nav a.on{color:var(--fg)}
+main{max-width:1200px;margin:0 auto;padding:16px 24px 80px}
+h2{font-size:18px;margin:8px 0 12px}
+.sub,.mut{color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:14px 0;overflow:hidden}
+details>summary{cursor:pointer;padding:12px 16px;list-style:none;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+details>summary::-webkit-details-marker{display:none}
+.chip{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.ok{color:var(--ok);border-color:#2a5a40}.bad{color:var(--hi);border-color:#5a2a2a}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:500}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.row{cursor:pointer}tr.row:hover{background:#1b1f27}tr.row.sel{background:#1d2a3a}
+.g span{margin-right:10px;white-space:nowrap}.g .tank{color:#c69b6d}.g .healer{color:var(--ok)}
+button{font:inherit;background:#232836;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--mut)}button.primary{background:#2c5ea0;border-color:#3a6fb0}
+button.primary:disabled{opacity:.5;cursor:default}
+input[type=text],select{font:inherit;background:#0f1115;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+input[type=text]{width:100%}
+label.f{display:block;margin:14px 0 4px;color:var(--mut)}
+.row2{display:flex;gap:8px}
+.picker{border:1px solid var(--line);border-radius:8px;margin-top:8px;padding:8px;max-height:340px;overflow:auto;background:#12151b}
+.picker div.d{padding:3px 6px;cursor:pointer;border-radius:4px}.picker div.d:hover{background:#1d2a3a}
+.err{color:var(--hi);margin:8px 0}.note{color:var(--md)}
+#status{flex:1;color:var(--mut)}
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.empty{padding:12px 16px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <span class="brand">wowcoach</span>
+  <nav><a id="nav-logs">Logs</a><a id="nav-settings">Settings</a></nav>
+  <span id="status"></span>
+  <button id="clear">Clear</button>
+  <button id="analyze" class="primary" disabled>Analyze</button>
+</div></header>
+<main>
+  <section id="view-logs" hidden>
+    <div class="quick" id="quick"></div>
+    <div id="logs"></div>
+  </section>
+  <section id="view-settings" hidden>
+    <h2>Settings</h2>
+    <div class="card" style="padding:4px 16px 16px">
+      <label class="f" for="logs_dir">WoW Logs folder (World of Warcraft/_retail_/Logs)</label>
+      <div class="row2"><input type="text" id="logs_dir" placeholder="/path/to/World of Warcraft/_retail_/Logs"><button id="browse">Browse…</button></div>
+      <div id="candidates"></div>
+      <div id="picker" class="picker" hidden></div>
+      <label class="f" for="config">Thresholds config (optional, from <code>wowcoach init-config</code>)</label>
+      <input type="text" id="config" placeholder="/path/to/wowcoach.toml">
+      <label class="f" for="pack">Season pack</label>
+      <div class="row2">
+        <select id="pack"><option value="built-in">Built-in</option><option value="none">None</option><option value="file">File…</option></select>
+        <input type="text" id="pack_path" placeholder="/path/to/pack.toml" hidden>
+      </div>
+      <div id="settings-err" class="err"></div>
+      <p><button id="save" class="primary">Save</button> <span id="saved" class="mut"></span></p>
+      <p class="mut" id="where"></p>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({ error: r.statusText }));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+// Selection: "file@start", kept across visits to a report.
+const sel = new Set(JSON.parse(sessionStorage.getItem("sel") || "[]"));
+let logs = [];
+function saveSel() {
+  sessionStorage.setItem("sel", JSON.stringify([...sel]));
+  $("analyze").disabled = sel.size === 0;
+  $("analyze").textContent = sel.size ? `Analyze ${sel.size}` : "Analyze";
+  for (const tr of document.querySelectorAll("tr.row")) {
+    const on = sel.has(tr.dataset.key);
+    tr.classList.toggle("sel", on);
+    tr.querySelector("input").checked = on;
+  }
+}
+
+function show(view) {
+  $("view-logs").hidden = view !== "logs";
+  $("view-settings").hidden = view !== "settings";
+  $("nav-logs").classList.toggle("on", view === "logs");
+  $("nav-settings").classList.toggle("on", view === "settings");
+}
+
+function groupCell(e) {
+  const td = el("td", { class: "g" });
+  if (e.group.length > 5) { td.append(`${e.group.length} players`); return td; }
+  for (const m of e.group) td.append(el("span", { class: m.role, title: `${m.spec} ${m.class}`.trim() }, m.name || "?"));
+  return td;
+}
+
+function renderLogs(data) {
+  logs = data.logs;
+  const box = $("logs");
+  box.replaceChildren();
+  // Drop selections of entries that are no longer listed.
+  const keys = new Set(logs.flatMap(l => l.entries.map(e => `${l.file}@${e.start}`)));
+  for (const k of [...sel]) if (!keys.has(k)) sel.delete(k);
+  if (!logs.length) box.append(el("div", { class: "card empty" }, `No WoWCombatLog*.txt files in ${data.dir}. Turn on combat logging in game (/combatlog) or choose another folder in Settings.`));
+  logs.forEach((l, i) => {
+    const keys = l.entries.filter(e => e.kind === "key").length, bosses = l.entries.length - keys;
+    const date = new Date(l.modified * 1000).toLocaleString();
+    const d = el("details", { class: "card" });
+    d.open = i < 3 || l.entries.some(e => sel.has(`${l.file}@${e.start}`));
+    d.append(el("summary", {}, el("b", {}, l.file), el("span", { class: "mut" }, date),
+      el("span", { class: "chip" }, `${(l.size / 1048576).toFixed(0)} MB`),
+      keys ? el("span", { class: "chip" }, `${keys} key${keys > 1 ? "s" : ""}`) : null,
+      bosses ? el("span", { class: "chip" }, `${bosses} boss pull${bosses > 1 ? "s" : ""}`) : null));
+    if (l.error) d.append(el("div", { class: "err", style: "padding:0 16px 12px" }, l.error));
+    else if (!l.entries.length) d.append(el("div", { class: "empty" }, "No keys or boss pulls."));
+    else {
+      const t = el("table", {}, el("tr", {}, el("th", {}), el("th", {}, "Started"), el("th", {}, "Key or boss"),
+        el("th", { style: "text-align:right" }, "Time"), el("th", {}, "Result"), el("th", {}, "Group")));
+      for (const e of l.entries) {
+        const key = `${l.file}@${e.start}`;
+        const cls = e.good === true ? "chip ok" : e.good === false ? "chip bad" : "chip";
+        const tr = el("tr", { class: "row", "data-key": key, title: e.bosses.length ? "Bosses: " + e.bosses.join(", ") : "" },
+          el("td", {}, el("input", { type: "checkbox" })), el("td", { class: "mut" }, e.started),
+          el("td", {}, e.label), el("td", { class: "n" }, e.duration),
+          el("td", {}, el("span", { class: cls }, e.outcome)), groupCell(e));
+        tr.addEventListener("click", () => { sel.has(key) ? sel.delete(key) : sel.add(key); saveSel(); });
+        t.append(tr);
+      }
+      d.append(t);
+    }
+    box.append(d);
+  });
+  // "All keys of a dungeon": the kick plan wants every key of a dungeon.
+  const q = $("quick");
+  q.replaceChildren();
+  const byDungeon = new Map();
+  // Finished keys only: an abandoned or running key adds little to a plan.
+  for (const l of logs) for (const e of l.entries) if (e.kind === "key" && e.outcome !== "abandoned" && e.outcome !== "in progress") {
+    if (!byDungeon.has(e.name)) byDungeon.set(e.name, []);
+    byDungeon.get(e.name).push(`${l.file}@${e.start}`);
+  }
+  if (byDungeon.size) q.append(el("span", { class: "mut", style: "align-self:center" }, "Select all finished keys of:"));
+  for (const [name, ks] of [...byDungeon].sort()) {
+    q.append(el("button", { onclick: () => { ks.forEach(k => sel.add(k)); saveSel(); } }, `${name} (${ks.length})`));
+  }
+  saveSel();
+}
+
+async function loadLogs() {
+  show("logs");
+  $("status").textContent = "Reading logs…";
+  try {
+    renderLogs(await api("/api/logs"));
+    $("status").textContent = "";
+  } catch (e) {
+    $("status").textContent = "";
+    $("logs").replaceChildren(el("div", { class: "card empty" }, e.message));
+  }
+}
+
+// Settings
+let current = {};
+function fillSettings(j) {
+  current = j.settings;
+  $("logs_dir").value = current.logs_dir || "";
+  $("config").value = current.config || "";
+  const p = current.season_pack || "built-in";
+  $("pack").value = p === "built-in" || p === "none" ? p : "file";
+  $("pack_path").value = $("pack").value === "file" ? p : "";
+  $("pack_path").hidden = $("pack").value !== "file";
+  $("where").textContent = `Saved in ${j.file}. Reports are also saved to ${j.reports}.`;
+  const c = $("candidates");
+  c.replaceChildren();
+  if (j.candidates.length) {
+    c.append(el("div", { class: "mut", style: "margin-top:8px" }, "Found on this machine:"));
+    for (const k of j.candidates) {
+      c.append(el("div", { class: "quick" }, el("button", { onclick: () => { $("logs_dir").value = k.path; } }, k.path),
+        el("span", { class: "mut", style: "align-self:center" }, `${k.logs} log${k.logs === 1 ? "" : "s"}`)));
+    }
+  }
+}
+
+async function browse(path) {
+  const p = $("picker");
+  p.hidden = false;
+  try {
+    const j = await api("/api/dirs?path=" + encodeURIComponent(path || ""));
+    p.replaceChildren(
+      el("div", { class: "row2", style: "margin-bottom:6px;align-items:center" },
+        el("b", { style: "flex:1;word-break:break-all" }, j.path),
+        el("span", { class: j.logs ? "chip ok" : "chip" }, `${j.logs} log${j.logs === 1 ? "" : "s"}`),
+        el("button", { class: "primary", onclick: () => { $("logs_dir").value = j.path; p.hidden = true; } }, "Use this folder"),
+        el("button", { onclick: () => { p.hidden = true; } }, "Close")),
+      j.parent ? el("div", { class: "d", onclick: () => browse(j.parent) }, "↑ ..") : null,
+      ...j.dirs.map(n => el("div", { class: "d", onclick: () => browse(j.path.replace(/[\\/]$/, "") + (j.path.includes("\\") ? "\\" : "/") + n) }, "📁 " + n)));
+  } catch (e) {
+    p.replaceChildren(el("div", { class: "err" }, e.message), el("button", { onclick: () => browse("") }, "Home"));
+  }
+}
+
+async function openSettings() {
+  show("settings");
+  fillSettings(await api("/api/settings"));
+}
+
+$("pack").addEventListener("change", () => { $("pack_path").hidden = $("pack").value !== "file"; });
+$("browse").addEventListener("click", () => browse($("logs_dir").value));
+$("save").addEventListener("click", async () => {
+  $("settings-err").textContent = ""; $("saved").textContent = "";
+  const pack = $("pack").value === "file" ? $("pack_path").value.trim() : $("pack").value;
+  try {
+    const j = await api("/api/settings", { logs_dir: $("logs_dir").value.trim() || null, config: $("config").value.trim() || null, season_pack: pack });
+    fillSettings(j);
+    $("saved").textContent = "Saved.";
+    if (j.settings.logs_dir) setTimeout(loadLogs, 400);
+  } catch (e) { $("settings-err").textContent = e.message; }
+});
+$("nav-logs").addEventListener("click", loadLogs);
+$("nav-settings").addEventListener("click", openSettings);
+$("clear").addEventListener("click", () => { sel.clear(); saveSel(); });
+$("analyze").addEventListener("click", async () => {
+  const picks = [...sel].map(k => { const i = k.lastIndexOf("@"); return { file: k.slice(0, i), start: Number(k.slice(i + 1)) }; });
+  $("analyze").disabled = true;
+  try {
+    const { job } = await api("/api/analyze", { picks });
+    for (;;) {
+      const j = await api(`/api/jobs/${job}`);
+      if (j.state === "done") { location.href = `/report/${j.report}`; return; }
+      if (j.state === "failed") throw new Error(j.error);
+      $("status").textContent = j.message + "…";
+      await new Promise(r => setTimeout(r, 400));
+    }
+  } catch (e) {
+    $("status").textContent = "";
+    alert("Analysis failed: " + e.message);
+    saveSel();
+  }
+});
+
+(async () => {
+  const j = await api("/api/settings");
+  if (j.settings.logs_dir) loadLogs(); else { show("settings"); fillSettings(j); $("settings-err").textContent = ""; $("saved").textContent = "Choose your WoW Logs folder to start."; }
+})();
+</script>
+</body>
+</html>
