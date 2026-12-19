@@ -124,6 +124,20 @@ file.
 - **Left for PR 3:** WCL options, a list of earlier reports, and the list refreshing on its own. Use the **Logs**
   link to reload it for now.
 
+## PR 3 findings
+- **Warcraft Logs in the UI:** `attach_top_runs` and `attach_rankings` now take a `WclOpts` (`compare_top`,
+  `compare_max_points`, `rankings`). The CLI fills it from its flags, the UI from its settings.
+  - Settings shows the options only when the WCL credentials are set; otherwise it says how to set them.
+  - A live +13 Den of Nalorakk with `compare_top = 5` got the "Damage taken vs top runs" table for 38 points.
+  - With bad credentials the report still arrives, and the bar says "Top runs from Warcraft Logs: Warcraft Logs
+    rejected the client ID/secret (HTTP 401)".
+- **Earlier reports:** a Reports view lists the saved reports, newest first, with their fight titles from the
+  `.json` written beside each. Reports saved before this PR have no `.json` and show their file name.
+- **Live list:** a log cut halfway through a key lists it as "in progress"; once the rest is appended it lists
+  "completed", through the cache's resume path. The page fetches the list every 10 s while it's showing (not
+  while an analysis runs or the tab is hidden). It re-renders only on a change, and keeps the cards open or
+  closed as they were.
+
 ## Verification
 - All five CI commands, including `--no-default-features` (with `ui` off, nothing changes). The golden test
   stays unchanged.

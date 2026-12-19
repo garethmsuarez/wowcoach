@@ -43,7 +43,7 @@ label.f{display:block;margin:14px 0 4px;color:var(--mut)}
 <body>
 <header><div class="bar">
   <span class="brand">wowcoach</span>
-  <nav><a id="nav-logs">Logs</a><a id="nav-settings">Settings</a></nav>
+  <nav><a id="nav-logs">Logs</a><a id="nav-reports">Reports</a><a id="nav-settings">Settings</a></nav>
   <span id="status"></span>
   <button id="clear">Clear</button>
   <button id="analyze" class="primary" disabled>Analyze</button>
@@ -52,6 +52,10 @@ label.f{display:block;margin:14px 0 4px;color:var(--mut)}
   <section id="view-logs" hidden>
     <div class="quick" id="quick"></div>
     <div id="logs"></div>
+  </section>
+  <section id="view-reports" hidden>
+    <h2>Saved reports</h2>
+    <div id="reports"></div>
   </section>
   <section id="view-settings" hidden>
     <h2>Settings</h2>
@@ -66,6 +70,14 @@ label.f{display:block;margin:14px 0 4px;color:var(--mut)}
       <div class="row2">
         <select id="pack"><option value="built-in">Built-in</option><option value="none">None</option><option value="file">File…</option></select>
         <input type="text" id="pack_path" placeholder="/path/to/pack.toml" hidden>
+      </div>
+      <h3 style="margin:22px 0 0;font-size:14px">Warcraft Logs</h3>
+      <div id="wcl-off" class="mut" hidden>Set <code>WCL_CLIENT_ID</code> and <code>WCL_CLIENT_SECRET</code> (a client from warcraftlogs.com/api/clients, in the environment or in <code>.env</code> where you start <code>wowcoach ui</code>) to compare keys with top public runs and show percentiles.</div>
+      <div id="wcl-on" hidden>
+        <label class="f" for="compare_top">Compare each finished key with the top N public runs of its dungeon and level (0 = off)</label>
+        <input type="text" id="compare_top" inputmode="numeric" style="width:6em">
+        <span class="mut">About 7 points per run, cached, at most 1000 points per analysis.</span>
+        <label class="f"><input type="checkbox" id="rankings"> Look up each player's percentile (sends the group's names and realms to Warcraft Logs; about 5 points per key)</label>
       </div>
       <div id="settings-err" class="err"></div>
       <p><button id="save" class="primary">Save</button> <span id="saved" class="mut"></span></p>
@@ -109,8 +121,8 @@ function saveSel() {
 function show(view) {
   $("view-logs").hidden = view !== "logs";
   $("view-settings").hidden = view !== "settings";
-  $("nav-logs").classList.toggle("on", view === "logs");
-  $("nav-settings").classList.toggle("on", view === "settings");
+  $("view-reports").hidden = view !== "reports";
+  for (const v of ["logs", "reports", "settings"]) $("nav-" + v).classList.toggle("on", view === v);
 }
 
 function groupCell(e) {
@@ -123,6 +135,8 @@ function groupCell(e) {
 function renderLogs(data) {
   logs = data.logs;
   const box = $("logs");
+  // Keep cards as the user left them when the list refreshes.
+  const wasOpen = new Map([...box.querySelectorAll("details")].map(d => [d.dataset.file, d.open]));
   box.replaceChildren();
   // Drop selections of entries that are no longer listed.
   const keys = new Set(logs.flatMap(l => l.entries.map(e => `${l.file}@${e.start}`)));
@@ -131,8 +145,8 @@ function renderLogs(data) {
   logs.forEach((l, i) => {
     const keys = l.entries.filter(e => e.kind === "key").length, bosses = l.entries.length - keys;
     const date = new Date(l.modified * 1000).toLocaleString();
-    const d = el("details", { class: "card" });
-    d.open = i < 3 || l.entries.some(e => sel.has(`${l.file}@${e.start}`));
+    const d = el("details", { class: "card", "data-file": l.file });
+    d.open = wasOpen.has(l.file) ? wasOpen.get(l.file) : i < 3 || l.entries.some(e => sel.has(`${l.file}@${e.start}`));
     d.append(el("summary", {}, el("b", {}, l.file), el("span", { class: "mut" }, date),
       el("span", { class: "chip" }, `${(l.size / 1048576).toFixed(0)} MB`),
       keys ? el("span", { class: "chip" }, `${keys} key${keys > 1 ? "s" : ""}`) : null,
@@ -172,16 +186,49 @@ function renderLogs(data) {
   saveSel();
 }
 
+let lastLogs = "", busy = false;
 async function loadLogs() {
   show("logs");
   $("status").textContent = "Reading logs…";
   try {
-    renderLogs(await api("/api/logs"));
+    const data = await api("/api/logs");
+    lastLogs = JSON.stringify(data);
+    renderLogs(data);
     $("status").textContent = "";
   } catch (e) {
     $("status").textContent = "";
     $("logs").replaceChildren(el("div", { class: "card empty" }, e.message));
   }
+}
+
+// New keys and pulls show up while the page is open: the index cache makes this cheap.
+setInterval(async () => {
+  if ($("view-logs").hidden || busy || document.hidden) return;
+  try {
+    const data = await api("/api/logs");
+    const text = JSON.stringify(data);
+    if (text !== lastLogs) { lastLogs = text; renderLogs(data); }
+  } catch (e) { /* keep the list; the next tick retries */ }
+}, 10000);
+
+async function loadReports() {
+  show("reports");
+  const box = $("reports");
+  try {
+    const j = await api("/api/reports");
+    box.replaceChildren();
+    if (!j.reports.length) { box.append(el("div", { class: "card empty" }, `No saved reports yet. They are saved to ${j.dir}.`)); return; }
+    const t = el("table", {}, el("tr", {}, el("th", {}, "Saved"), el("th", {}, "Keys and pulls"), el("th", {}, "From")));
+    for (const r of j.reports) {
+      const fights = Array.isArray(r.fights) ? r.fights : [r.name];
+      const link = el("a", { href: "/saved/" + encodeURIComponent(r.name), style: "color:var(--lo);text-decoration:none" });
+      fights.slice(0, 6).forEach((f, i) => { if (i) link.append(el("br")); link.append(f); });
+      if (fights.length > 6) link.append(el("br"), `and ${fights.length - 6} more`);
+      t.append(el("tr", {}, el("td", { class: "mut", style: "white-space:nowrap" }, new Date(r.saved * 1000).toLocaleString()),
+        el("td", {}, link), el("td", { class: "mut" }, r.source || "")));
+    }
+    box.replaceChildren(el("div", { class: "card", style: "padding:4px 8px" }, t), el("p", { class: "mut" }, `Saved in ${j.dir}.`));
+  } catch (e) { box.replaceChildren(el("div", { class: "card empty" }, e.message)); }
 }
 
 // Settings
@@ -194,6 +241,10 @@ function fillSettings(j) {
   $("pack").value = p === "built-in" || p === "none" ? p : "file";
   $("pack_path").value = $("pack").value === "file" ? p : "";
   $("pack_path").hidden = $("pack").value !== "file";
+  $("wcl-on").hidden = !j.wcl;
+  $("wcl-off").hidden = j.wcl;
+  $("compare_top").value = current.compare_top || 0;
+  $("rankings").checked = !!current.rankings;
   $("where").textContent = `Saved in ${j.file}. Reports are also saved to ${j.reports}.`;
   const c = $("candidates");
   c.replaceChildren();
@@ -235,7 +286,8 @@ $("save").addEventListener("click", async () => {
   $("settings-err").textContent = ""; $("saved").textContent = "";
   const pack = $("pack").value === "file" ? $("pack_path").value.trim() : $("pack").value;
   try {
-    const j = await api("/api/settings", { logs_dir: $("logs_dir").value.trim() || null, config: $("config").value.trim() || null, season_pack: pack });
+    const j = await api("/api/settings", { logs_dir: $("logs_dir").value.trim() || null, config: $("config").value.trim() || null, season_pack: pack,
+      compare_top: Math.max(0, parseInt($("compare_top").value, 10) || 0), rankings: $("rankings").checked });
     fillSettings(j);
     $("saved").textContent = "Saved.";
     if (j.settings.logs_dir) setTimeout(loadLogs, 400);
@@ -243,10 +295,12 @@ $("save").addEventListener("click", async () => {
 });
 $("nav-logs").addEventListener("click", loadLogs);
 $("nav-settings").addEventListener("click", openSettings);
+$("nav-reports").addEventListener("click", loadReports);
 $("clear").addEventListener("click", () => { sel.clear(); saveSel(); });
 $("analyze").addEventListener("click", async () => {
   const picks = [...sel].map(k => { const i = k.lastIndexOf("@"); return { file: k.slice(0, i), start: Number(k.slice(i + 1)) }; });
   $("analyze").disabled = true;
+  busy = true;
   try {
     const { job } = await api("/api/analyze", { picks });
     for (;;) {
@@ -258,6 +312,7 @@ $("analyze").addEventListener("click", async () => {
     }
   } catch (e) {
     $("status").textContent = "";
+    busy = false;
     alert("Analysis failed: " + e.message);
     saveSel();
   }

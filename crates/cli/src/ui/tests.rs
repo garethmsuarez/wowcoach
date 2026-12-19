@@ -119,8 +119,23 @@ fn settings_logs_and_analyze() {
     let html = String::from_utf8(r.body).unwrap();
     assert!(html.contains("Test Spire"));
     assert!(html.contains("Back to logs"));
-    let saved: Vec<_> = std::fs::read_dir(root.join("reports")).unwrap().collect();
-    assert_eq!(saved.len(), 1);
+    // saved with its fight titles, and listed under Reports
+    let list = body(&get(&app, "/api/reports"));
+    let reports = list["reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 1);
+    assert!(
+        reports[0]["fights"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("+12 Test Spire")
+    );
+    let name = reports[0]["name"].as_str().unwrap();
+    let r = get(&app, &format!("/saved/{name}"));
+    assert_eq!(r.status, 200);
+    assert!(String::from_utf8(r.body).unwrap().contains("Back to logs"));
+    for bad in ["../config/ui.toml", "..%2Fsecret.txt", "x.html"] {
+        assert_eq!(get(&app, &format!("/saved/{bad}")).status, 404, "{bad}");
+    }
     assert_eq!(get(&app, "/report/999").status, 404);
     std::fs::remove_dir_all(root).unwrap();
 }
