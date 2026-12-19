@@ -15,8 +15,12 @@ wowcoach-core = { path = "../core", default-features = false }
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+serde = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 [features]
-default = ["wcl", "blizzard"]
+default = ["wcl", "blizzard", "ui"]
 wcl = ["wowcoach-core/wcl"]
 blizzard = ["wowcoach-core/blizzard"]
+# `wowcoach ui`: the local web page (no network access beyond 127.0.0.1).
+ui = ["dep:serde", "dep:toml"]

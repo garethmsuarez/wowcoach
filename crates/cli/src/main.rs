@@ -11,6 +11,8 @@ use wowcoach_core::season::SeasonPack;
 use wowcoach_core::wcl;
 
 mod logs;
+#[cfg(feature = "ui")]
+mod ui;
 
 #[derive(Parser)]
 #[command(
@@ -933,6 +935,17 @@ enum Cmd {
         #[command(flatten)]
         o: OutOpts,
     },
+    /// Open the local web page: choose your WoW Logs folder, tick keys and
+    /// boss pulls, and read the report in the browser
+    #[cfg(feature = "ui")]
+    Ui {
+        /// Port on 127.0.0.1 (default 8765, or any free port if that's taken)
+        #[arg(long)]
+        port: Option<u16>,
+        /// Don't open the browser, only print the address
+        #[arg(long)]
+        no_open: bool,
+    },
     /// List the M+ keys and raid boss pulls in raw logs, numbered for
     /// `analyze --pick`
     List {
@@ -1130,6 +1143,8 @@ fn main() -> anyhow::Result<()> {
             let wcl_reports: Vec<String> = vec![];
             classes_check(table, &logs, &wcl_reports, live)?
         }
+        #[cfg(feature = "ui")]
+        Cmd::Ui { port, no_open } => ui::run(port, !no_open)?,
         Cmd::List { logs } => logs::print_list(&logs::index_all(&logs)?),
         Cmd::Analyze { logs, pick, o } if !pick.is_empty() => {
             let mut cfg = o.load_config()?;

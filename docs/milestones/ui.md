@@ -105,6 +105,25 @@ file.
 - **Across logs:** `--pick 5,8` across two logs (+13 and +12 Den of Nalorakk) gives one kick plan covering both keys.
 - **What `list` shows:** delve bosses are listed too ("Den'Zara (Delve)"), as the analyzer reports them.
 
+## PR 2 findings
+- **No new crates:** the hand-rolled HTTP server is ~250 lines with tests. The CLI's `ui` feature only adds the
+  workspace's own `serde` and `toml`.
+- **Live run on `test logs/`:**
+  - `/api/logs` answers in 8 ms from the index cache: 16 logs, 78 entries.
+  - Picking the +13 and +12 Den of Nalorakk from two logs gives a report with both keys, saved under
+    `reports/`.
+  - A foreign `Host` gets 403, a form POST 415, and `../README.md` as a log 403.
+- **Folder detection:** this machine has a Steam (Proton) prefix with a WoW `Logs` folder under
+  `~/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c/Program Files (x86)/World of Warcraft/_retail_/Logs`.
+  The Settings page offers it as a one-click choice.
+- **Picks:** a pick is a log file name and the entry's byte offset, not a list number. The offset stays the same
+  while a log grows. If an entry is gone, the analysis asks you to reload.
+- **Fight order:** fights are sorted by start time, whatever order the boxes were ticked in.
+- **"Select all finished keys of …":** leaves out abandoned and running keys. Kings' Rest has 6 keys in the set,
+  2 of them abandoned after about 2 minutes.
+- **Left for PR 3:** WCL options, a list of earlier reports, and the list refreshing on its own. Use the **Logs**
+  link to reload it for now.
+
 ## Verification
 - All five CI commands, including `--no-default-features` (with `ui` off, nothing changes). The golden test
   stays unchanged.
