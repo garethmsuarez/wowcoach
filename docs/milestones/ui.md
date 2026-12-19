@@ -88,6 +88,23 @@ file.
    - a list of earlier reports;
    - fixes from manual testing.
 
+## PR 1 findings
+- **Speed:** indexing all 16 logs (2.1 GB) takes 1.0 s cold and 2 ms from the cache.
+  - The whole analyze is itself fast: 0.9 s for the 331 MB log.
+  - Picking only the last entry still takes 0.7 s, because of the lead-in below.
+- **Same report:** picking every entry gives exactly the whole-file report (fights, progression, kick plans) on all
+  16 logs, with and without the season pack: 78 entries, 78 fights.
+- **Pets need the lead-in:** at first, keys matched but 11 delve and raid pulls didn't. A pet or guardian summoned
+  before `ENCOUNTER_START` had no owner, so its damage was lost (0.4% of a delve fight's damage). The lines before
+  each range now go through `Analyzer::learn`: specs and owners, no fights. Keys never showed it, because owners
+  are learned again within a 20+ minute run.
+- **Times:** a completed key's official time includes death penalties, so it's longer than the log's start-to-end
+  time (27:23 vs 26:16 for the +12 Den). `list` shows the official time and "timed +N" / "depleted" from the
+  pack's timers, as the report titles do. Hand-checked: Murder Row's END says 1,364,061 ms (22:44) and Voidscar's
+  1,511,212 ms (25:11).
+- **Across logs:** `--pick 5,8` across two logs (+13 and +12 Den of Nalorakk) gives one kick plan covering both keys.
+- **What `list` shows:** delve bosses are listed too ("Den'Zara (Delve)"), as the analyzer reports them.
+
 ## Verification
 - All five CI commands, including `--no-default-features` (with `ui` off, nothing changes). The golden test
   stays unchanged.

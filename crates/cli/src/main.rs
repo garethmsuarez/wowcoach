@@ -10,6 +10,8 @@ use wowcoach_core::season::SeasonPack;
 #[cfg(feature = "wcl")]
 use wowcoach_core::wcl;
 
+mod logs;
+
 #[derive(Parser)]
 #[command(
     name = "wowcoach",
@@ -483,7 +485,6 @@ fn season_suggest(a: SuggestArgs) -> anyhow::Result<()> {
 }
 
 /// `~/.cache/wowcoach` (or `$XDG_CACHE_HOME/wowcoach`).
-#[cfg(feature = "wcl")]
 fn cache_root() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -925,8 +926,18 @@ enum Cmd {
     Analyze {
         #[arg(required = true)]
         logs: Vec<PathBuf>,
+        /// Only these keys and boss pulls, numbered as `wowcoach list` shows
+        /// them for the same logs (e.g. --pick 1,3)
+        #[arg(long, value_delimiter = ',', value_name = "N,...")]
+        pick: Vec<usize>,
         #[command(flatten)]
         o: OutOpts,
+    },
+    /// List the M+ keys and raid boss pulls in raw logs, numbered for
+    /// `analyze --pick`
+    List {
+        #[arg(required = true)]
+        logs: Vec<PathBuf>,
     },
     /// Fetch and analyze a Warcraft Logs report (public reports)
     #[cfg(feature = "wcl")]
@@ -1119,7 +1130,37 @@ fn main() -> anyhow::Result<()> {
             let wcl_reports: Vec<String> = vec![];
             classes_check(table, &logs, &wcl_reports, live)?
         }
-        Cmd::Analyze { logs, o } => {
+        Cmd::List { logs } => logs::print_list(&logs::index_all(&logs)?),
+        Cmd::Analyze { logs, pick, o } if !pick.is_empty() => {
+            let mut cfg = o.load_config()?;
+            let indexed = logs::index_all(&logs)?;
+            let picked = logs::pick(&indexed, &pick)?;
+            let mut all = vec![];
+            for (log, entries) in &picked {
+                let file = std::fs::File::open(log)
+                    .with_context(|| format!("opening {}", log.display()))?;
+                let t0 = std::time::Instant::now();
+                let (_, fights, c) = wowcoach_core::analyze_entries(file, entries, cfg)?;
+                cfg = c;
+                eprintln!(
+                    "{}: {} in {:.1}s",
+                    log.display(),
+                    entries
+                        .iter()
+                        .map(|e| logs::label(e))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    t0.elapsed().as_secs_f64()
+                );
+                all.extend(fights);
+            }
+            let source = match picked.as_slice() {
+                [(one, _)] => one.display().to_string(),
+                many => format!("{} logs ({} …)", many.len(), many[0].0.display()),
+            };
+            finish(source, all, &cfg, &o)?;
+        }
+        Cmd::Analyze { logs, o, .. } => {
             let mut cfg = o.load_config()?;
             let mut all = vec![];
             for log in &logs {
