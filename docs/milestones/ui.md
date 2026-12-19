@@ -1,0 +1,104 @@
+# Local web UI: pick a log, then the keys and boss pulls to analyze
+
+Goal: make wowcoach easy to use day to day. Today it means typing `analyze` with paths to raw logs of 60–330 MB,
+and every key and pull in each file is analysed. Instead, `wowcoach ui` serves a page on 127.0.0.1 and opens
+the browser. You pick the WoW `Logs` folder once (it's saved), tick the keys and boss pulls you want across
+logs, and the existing HTML report opens in the same tab.
+
+## Decisions (2026-12-18)
+- **Kind:** a local web UI served by the binary. The report (`report::html`, self-contained with inline CSS) is
+  shown as is. Not a TUI or desktop app. The UI leads into M8's hosted server.
+- **Logs:** read from the game's `Logs` folder. The user picks the path in the UI, and it's saved in a config
+  file.
+- **Granularity:** whole M+ keys and raid boss pulls, across logs. No trash-pull or time-range picking.
+- **Dependencies:** a small hand-rolled HTTP/1.1 server on `std::net`, as with the base64 helper in `wcl::net`.
+  `tiny_http` is the fallback if that turns out messy, and the PR would say so.
+
+## What the logs support (probed 2026-12-18, 16 logs in `test logs/`, 2.1 GB)
+
+| Question | Finding |
+|---|---|
+| How many entries per log? | 0–5 keys and 0–22 encounters per log. A raid night (`112126_185759`) has 12 boss pulls; `112326_184055` has 5 keys. |
+| Is indexing cheap? | A grep for the start events over the 331 MB log takes 0.3 s, so one pass with a byte-level event peek is fast. Caching still matters for the browser's repeated refreshes. |
+| `CHALLENGE_MODE_END` | Logged twice per key: a spurious all-zero END (`2813,0,0,0,0.000000,0.000000`) just before each `CHALLENGE_MODE_START`, then the real one. The index ignores an END when no key is open. |
+| Abandoned keys | `112326_003739` has a START and only the spurious END. The key runs to the next START, header or EOF, and is marked abandoned (or `open` at EOF). |
+| `COMBAT_LOG_VERSION` | 2–13 per log: written again at every zone change, often twice. All 115 in the set are identical (`22`, advanced on, `12.1.5`). Analysing a range feeds the **last header before it**. |
+| Boss encounters in a key | Nested `ENCOUNTER_START/END` inside a key; they stay part of the key, as in `segments()` in `tools/anonymise_log.py`. |
+| Group | `COMBATANT_INFO` follows each START (22–224 per log). |
+
+## Design
+
+### Index (`crates/core/src/logindex.rs`)
+- One pass over the raw bytes. A line is parsed only when its event name, peeked after the double space, is
+  `COMBAT_LOG_VERSION`, `CHALLENGE_MODE_START/END`, `ENCOUNTER_START/END` or `COMBATANT_INFO`. Names come from
+  the first event with a group GUID as source.
+- `Entry` holds:
+  - `id`, kind (Key or Boss), and the byte range `start..end`;
+  - the offset of the header to feed first;
+  - the name (dungeon or encounter), and the level and affixes, or the difficulty;
+  - the start time (UTC ms, `parse_timestamp`) and duration;
+  - the result: completed (with the run time) or abandoned for keys, kill or wipe for bosses;
+  - the group (name and spec);
+  - an `open` flag for an entry still running at EOF.
+- Cache in `~/.cache/wowcoach/index/`, keyed by path, size and mtime. A log that only grew resumes from the
+  last complete offset.
+
+### Analysing a part
+`analyze_ranges(file, ranges, cfg)` in `lib.rs` feeds each range's header line, seeks to the range, and streams
+it into one `Analyzer`, the same path as `analyze_log`. Picking every entry gives the same report as the whole
+file.
+
+### UI server (`crates/cli/src/ui/`, feature `ui`, default on)
+- **Security:**
+  - binds to `127.0.0.1` only;
+  - rejects a `Host` other than `127.0.0.1:PORT` / `localhost:PORT` (blocks DNS rebinding);
+  - POSTs need `Content-Type: application/json` (blocks cross-site form posts);
+  - reads only files inside the configured logs folder (canonicalised).
+- **Settings:** `$XDG_CONFIG_HOME/wowcoach/ui.toml` (default `~/.config/wowcoach/ui.toml`). It holds
+  `logs_dir`, an optional `config` TOML path, the season pack choice, `compare_top` and `rankings`.
+- **Folder picker:** served by the backend, because browsers don't expose full paths.
+  - `GET /api/dirs?path=` lists subfolders and whether a folder holds `WoWCombatLog*.txt`.
+  - It offers detected candidates: Wine/Lutris/Proton/Steam prefixes ending in
+    `World of Warcraft/_retail_/Logs`, the Windows and macOS default installs, and `./test logs`.
+  - A pasted path also works.
+- **Endpoints:**
+  - `GET /`: the app page (inline HTML/CSS/JS);
+  - `GET/POST /api/settings`;
+  - `GET /api/logs`: logs in the folder, newest first, with their entries;
+  - `POST /api/analyze` → a job id, with the analysis on a thread;
+  - `GET /api/jobs/{id}`;
+  - `GET /report/{id}`: the HTML, also saved under `~/.local/share/wowcoach/reports/`.
+- **Page:**
+  - With no `logs_dir`, it opens on Settings.
+  - Otherwise it lists logs, each expanding into its keys and pulls. A row shows the dungeon or boss, the
+    `+level` or difficulty, date and time, duration, result, and the group.
+  - Checkboxes work across logs, plus "all keys of this dungeon", because the kick plan wants every key.
+  - Analyze, then the report in the same tab with "Back to logs".
+- **Start-up:** `wowcoach ui [--port N] [--no-open]` prints the URL and opens the browser (`xdg-open` /
+  `open` / `cmd /c start`).
+
+## PRs
+1. **Index and partial analysis** (branch `ui-index`): `logindex.rs`, `analyze_ranges`, the index cache, and
+   the CLI's `wowcoach list LOG...` and `analyze LOG --pick 1,3`. No UI.
+2. **`wowcoach ui`** (branch `ui-server`): server, settings, folder picker, log list, analyze jobs, report view.
+   Factor the report building out of `finish()` in `main.rs` so the CLI and the UI share it.
+3. **Polish from use** (branch `ui-polish`):
+   - new logs appear while the page is open (it polls `/api/logs`);
+   - WCL options (`compare_top`, `rankings`) when the WCL credentials are set, with point cost and progress;
+   - a list of earlier reports;
+   - fixes from manual testing.
+
+## Verification
+- All five CI commands, including `--no-default-features` (with `ui` off, nothing changes). The golden test
+  stays unchanged.
+- PR 1:
+  - unit tests on `samples/mplus.txt` and a generated raid sample: boundaries, nested bosses, the spurious
+    END, a key with no END;
+  - picking every entry gives the same JSON as the whole file;
+  - `wowcoach list` on all of `test logs/`, with first and cached index times;
+  - hand-check 2 entries against the raw lines.
+- PR 2, by hand:
+  - set the folder through the picker and restart (it's remembered);
+  - pick 2 keys of one dungeon from 2 logs, and check the kick plan covers both;
+  - a foreign `Host` header gets 403;
+  - a path outside the folder is refused.

@@ -88,6 +88,12 @@ Detailed plan: [`docs/milestones/season-cleanup.md`](milestones/season-cleanup.m
 - A review pass over the pending proposals in the pack, with notes.
 - With `--compare-top`: enemy spells your non-tanks take far more of than the top runs, with no tags needed.
 
+## Local UI (before M6)
+**Status: planned.**
+Detailed plan: [`docs/milestones/ui.md`](milestones/ui.md). In short:
+- An index of each raw log's keys and boss pulls (byte ranges), and `analyze` on just the ones picked.
+- `wowcoach ui`: a page on 127.0.0.1 to choose the WoW Logs folder once (saved), tick keys and boss pulls across logs, and open the report.
+
 ## M6: Persistent history
 - `crates/store` using rusqlite (bundled).
 - `wowcoach ingest <log|wcl code>` stores fight summaries, per-player metrics, and suggestions, keyed by player GUID, dungeon or encounter, and date.
